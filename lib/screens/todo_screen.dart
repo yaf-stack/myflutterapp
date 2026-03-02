@@ -8,6 +8,8 @@ class Todo {
   Todo({required this.title, this.isCompleted = false});
 }
 
+final Todo task = Todo(title: "what up");
+
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
