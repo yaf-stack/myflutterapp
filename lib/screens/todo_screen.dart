@@ -30,7 +30,7 @@ class TodoScreen extends StatefulWidget {
 class _TodoScreenState extends State<TodoScreen> {
   List<Todo> todos = [];
   final TextEditingController controller = TextEditingController();
-
+  final _formKey = GlobalKey<FormState>();
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -41,24 +41,41 @@ class _TodoScreenState extends State<TodoScreen> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               AppTitle(),
-              ListTile(
-                title: TextField(
-                  controller: controller,
-                  decoration: const InputDecoration(hintText: "Add a new task"),
-                ),
-                trailing: IconButton(
-                  icon: const Icon(Icons.add),
-                  onPressed: () {
-                    // Add task logic here
+              Form(
+                key: _formKey,
+                child: ListTile(
+                  title: TextFormField(
+                    controller: controller,
+                    decoration: const InputDecoration(
+                      hintText: "Add a new task",
+                    ),
+                    validator: (value) {
+                      if (value == null || value.isEmpty) {
+                        return "Please enter a task";
+                      }
+                      if (value.length < 3) {
+                        return "Task must be at least 3 characters long";
+                      }
+                      return null;
+                    },
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.add),
+                    onPressed: () {
+                      // Add task logic here
+                      if ((_formKey.currentState?.validate() == false)) {
+                        return;
+                      }
 
-                    setState(() {
-                      todos.add(Todo(title: controller.text));
-                      controller.clear();
-                    });
-                  },
-                  style: IconButton.styleFrom(
-                    backgroundColor: Colors.black,
-                    foregroundColor: Colors.white,
+                      setState(() {
+                        todos.add(Todo(title: controller.text));
+                        controller.clear();
+                      });
+                    },
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.black,
+                      foregroundColor: Colors.white,
+                    ),
                   ),
                 ),
               ),
