@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:learning/logics/logics.dart';
 import 'package:learning/screens/components/your_todo_title.dart';
 
 class Todo {
@@ -7,8 +8,6 @@ class Todo {
 
   Todo({required this.title, this.isCompleted = false});
 }
-
-final Todo task = Todo(title: "what up");
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
@@ -31,6 +30,20 @@ class _TodoScreenState extends State<TodoScreen> {
   List<Todo> todos = [];
   final TextEditingController controller = TextEditingController();
   final _formKey = GlobalKey<FormState>();
+
+  @override
+  void initState() {
+    super.initState();
+    loadMyTask();
+  }
+
+  void loadMyTask() async {
+    final loadedTodos = await readFromCache();
+    setState(() {
+      todos = loadedTodos;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -69,6 +82,7 @@ class _TodoScreenState extends State<TodoScreen> {
 
                       setState(() {
                         todos.add(Todo(title: controller.text));
+                        saveToCache(todos);
                         controller.clear();
                       });
                     },
@@ -81,6 +95,7 @@ class _TodoScreenState extends State<TodoScreen> {
               ),
               Flexible(
                 child: ListView.builder(
+                  physics: BouncingScrollPhysics(),
                   itemCount: todos.length,
                   itemBuilder: (context, index) {
                     final todo = todos[index];
@@ -90,11 +105,13 @@ class _TodoScreenState extends State<TodoScreen> {
                       onChanged: (newBool) {
                         setState(() {
                           todo.isCompleted = newBool ?? false;
+                          saveToCache(todos);
                         });
                       },
                       onDelete: () {
                         setState(() {
                           todos.removeAt(index);
+                          saveToCache(todos);
                         });
                       },
                     );
