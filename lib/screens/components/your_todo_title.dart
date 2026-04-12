@@ -1,18 +1,36 @@
 import 'package:flutter/material.dart';
-import 'package:learning/screens/todo_screen.dart';
+import 'package:learning/models/todo.dart';
 
 class AppTitle extends StatelessWidget {
   const AppTitle({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(16),
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(18, 12, 18, 8),
       child: Align(
         alignment: Alignment.centerLeft,
-        child: Text(
-          "Your To Do",
-          style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Your Alarm Tasks',
+              style: TextStyle(
+                fontSize: 30,
+                fontWeight: FontWeight.w900,
+                letterSpacing: -0.6,
+                color: Colors.black,
+              ),
+            ),
+            SizedBox(height: 6),
+            Text(
+              'Set reminders with a date, time, and priority.',
+              style: TextStyle(
+                fontSize: 14,
+                color: Colors.black54,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -27,7 +45,11 @@ class RemainingText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Text(
-      "Your remianing todos ${todos.where((n) => !n.isCompleted).length}",
+      'Remaining alarms: ${todos.where((n) => !n.isCompleted).length}',
+      style: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+      ),
     );
   }
 }
