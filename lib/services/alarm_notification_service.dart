@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -13,8 +15,19 @@ class AlarmNotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
+  final StreamController<NotificationResponse> _responseController =
+      StreamController<NotificationResponse>.broadcast();
 
   bool _isInitialized = false;
+  NotificationResponse? _launchResponse;
+
+  Stream<NotificationResponse> get responses => _responseController.stream;
+
+  NotificationResponse? consumeLaunchResponse() {
+    final response = _launchResponse;
+    _launchResponse = null;
+    return response;
+  }
 
   Future<void> initialize() async {
     if (_isInitialized) {
@@ -41,20 +54,32 @@ class AlarmNotificationService {
       macOS: darwinInitializationSettings,
     );
 
-    await _plugin.initialize(settings: initializationSettings);
+    await _plugin.initialize(
+      settings: initializationSettings,
+      onDidReceiveNotificationResponse: (response) {
+        _responseController.add(response);
+      },
+    );
 
     final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
     await androidPlugin?.requestNotificationsPermission();
     await androidPlugin?.requestExactAlarmsPermission();
+    await androidPlugin?.requestFullScreenIntentPermission();
+    await androidPlugin?.requestNotificationPolicyAccess();
+
+    final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+    if (launchDetails?.didNotificationLaunchApp ?? false) {
+      _launchResponse = launchDetails?.notificationResponse;
+    }
 
     _isInitialized = true;
   }
 
   NotificationDetails _notificationDetails() {
-    return const NotificationDetails(
+    return NotificationDetails(
       android: AndroidNotificationDetails(
-        'alarm_tasks_channel',
+        'alarm_tasks_channel_v2',
         'Alarm Tasks',
         channelDescription: 'Scheduled alarm notifications for todo tasks',
         importance: Importance.max,
@@ -63,14 +88,17 @@ class AlarmNotificationService {
         playSound: true,
         enableVibration: true,
         fullScreenIntent: true,
+        channelBypassDnd: true,
+        audioAttributesUsage: AudioAttributesUsage.alarm,
+        vibrationPattern: Int64List.fromList([0, 1200, 200, 1200]),
         visibility: NotificationVisibility.public,
       ),
-      iOS: DarwinNotificationDetails(
+      iOS: const DarwinNotificationDetails(
         presentAlert: true,
         presentBadge: true,
         presentSound: true,
       ),
-      macOS: DarwinNotificationDetails(
+      macOS: const DarwinNotificationDetails(
         presentAlert: true,
         presentBadge: true,
         presentSound: true,
@@ -84,23 +112,24 @@ class AlarmNotificationService {
       return;
     }
 
+    final now = tz.TZDateTime.now(tz.local);
     final tz.TZDateTime scheduledDate = tz.TZDateTime.from(
       todo.dueDateTime,
       tz.local,
     );
+    final tz.TZDateTime safeScheduledDate = scheduledDate.isAfter(now)
+        ? scheduledDate
+        : now.add(const Duration(seconds: 5));
 
     await _plugin.zonedSchedule(
       id: todo.notificationId,
       title: todo.title,
       body:
           '${todo.priorityLabel} priority - due at ${todo.dueDateTime.hour.toString().padLeft(2, '0')}:${todo.dueDateTime.minute.toString().padLeft(2, '0')}',
-      scheduledDate: scheduledDate,
+      scheduledDate: safeScheduledDate,
       notificationDetails: _notificationDetails(),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      payload: jsonEncode(<String, dynamic>{
-        'todoId': todo.id,
-        'notificationId': todo.notificationId,
-      }),
+      payload: jsonEncode(todo.toJson()),
     );
   }
 

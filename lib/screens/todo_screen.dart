@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications_platform_interface/flutter_local_notifications_platform_interface.dart';
 import 'package:learning/logics/logics.dart';
 import 'package:learning/models/todo.dart';
+import 'package:learning/screens/alarm_ringing_screen.dart';
 import 'package:learning/screens/components/your_todo_title.dart';
 import 'package:learning/services/alarm_notification_service.dart';
 
@@ -21,11 +24,16 @@ class _TodoScreenState extends State<TodoScreen> {
   TodoPriority _selectedPriority = TodoPriority.medium;
   DateTime _selectedDueDateTime = DateTime.now().add(const Duration(hours: 1));
   Timer? _ticker;
+  StreamSubscription<NotificationResponse>? _notificationSubscription;
 
   @override
   void initState() {
     super.initState();
     _loadTasks();
+    _notificationSubscription =
+        AlarmNotificationService.instance.responses.listen(
+      _handleNotificationResponse,
+    );
     _ticker = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) {
         setState(() {});
@@ -36,6 +44,7 @@ class _TodoScreenState extends State<TodoScreen> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _notificationSubscription?.cancel();
     _titleController.dispose();
     super.dispose();
   }
@@ -49,6 +58,12 @@ class _TodoScreenState extends State<TodoScreen> {
       todos = loadedTodos;
     });
     await AlarmNotificationService.instance.rescheduleAll(todos);
+    final launchResponse = AlarmNotificationService.instance.consumeLaunchResponse();
+    if (launchResponse != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _handleNotificationResponse(launchResponse);
+      });
+    }
   }
 
   Future<void> _saveTasks() async {
@@ -223,6 +238,55 @@ class _TodoScreenState extends State<TodoScreen> {
     });
     await _saveTasks();
     await AlarmNotificationService.instance.cancelTodo(todo);
+  }
+
+  Todo? _findTodoById(String id) {
+    for (final todo in todos) {
+      if (todo.id == id) {
+        return todo;
+      }
+    }
+    return null;
+  }
+
+  Todo? _todoFromResponse(NotificationResponse response) {
+    final payload = response.payload;
+    if (payload == null || payload.isEmpty) {
+      return null;
+    }
+
+    try {
+      final decoded = jsonDecode(payload) as Map<String, dynamic>;
+      final responseTodo = Todo.fromJson(decoded);
+      return _findTodoById(responseTodo.id) ?? responseTodo;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _showAlarmScreen(Todo todo) async {
+    if (!mounted) {
+      return;
+    }
+
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AlarmRingingScreen(
+          todo: todo,
+          onComplete: _markCompleted,
+          onSnooze: _snoozeTodo,
+        ),
+        fullscreenDialog: true,
+      ),
+    );
+  }
+
+  Future<void> _handleNotificationResponse(NotificationResponse response) async {
+    final todo = _todoFromResponse(response);
+    if (todo == null) {
+      return;
+    }
+    await _showAlarmScreen(todo);
   }
 
   Widget _buildAlarmHeader() {
@@ -599,8 +663,10 @@ class _TodoScreenState extends State<TodoScreen> {
   Widget build(BuildContext context) {
     final remainingCount = todos.where((todo) => !todo.isCompleted).length;
     final sortedTodos = _sortedTodos;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -610,56 +676,69 @@ class _TodoScreenState extends State<TodoScreen> {
           ),
         ),
         child: SafeArea(
-          child: Column(
-            children: [
-              const AppTitle(),
-              _buildAlarmHeader(),
-              _buildForm(),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
-                child: Row(
-                  children: [
-                    Text(
-                      'Your alarms',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.grey.shade900,
-                      ),
+          child: AnimatedPadding(
+            duration: const Duration(milliseconds: 200),
+            padding: EdgeInsets.only(bottom: bottomInset),
+            child: CustomScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              physics: const BouncingScrollPhysics(),
+              slivers: [
+                const SliverToBoxAdapter(child: AppTitle()),
+                SliverToBoxAdapter(child: _buildAlarmHeader()),
+                SliverToBoxAdapter(child: _buildForm()),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+                    child: Row(
+                      children: [
+                        Text(
+                          'Your alarms',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.grey.shade900,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          '$remainingCount remaining',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      ],
                     ),
-                    const Spacer(),
-                    Text(
-                      '$remainingCount remaining',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        color: Colors.grey.shade700,
-                      ),
+                  ),
+                ),
+                if (todos.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: _buildEmptyState(),
+                  )
+                else
+                  SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, index) {
+                        return _buildTodoCard(sortedTodos[index]);
+                      },
+                      childCount: sortedTodos.length,
                     ),
-                  ],
+                  ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 14, bottom: 12),
+                    child: Text(
+                      todos.isEmpty
+                          ? 'Start by creating your first alarm task'
+                          : 'Tap complete when the task is done',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey.shade700),
+                    ),
+                  ),
                 ),
-              ),
-              Expanded(
-                child: todos.isEmpty
-                    ? _buildEmptyState()
-                    : ListView.builder(
-                        physics: const BouncingScrollPhysics(),
-                        itemCount: sortedTodos.length,
-                        itemBuilder: (context, index) {
-                          return _buildTodoCard(sortedTodos[index]);
-                        },
-                      ),
-              ),
-              const SizedBox(height: 14),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  todos.isEmpty
-                      ? 'Start by creating your first alarm task'
-                      : 'Tap complete when the task is done',
-                  style: TextStyle(color: Colors.grey.shade700),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
