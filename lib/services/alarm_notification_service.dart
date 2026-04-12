@@ -5,11 +5,16 @@ import 'dart:typed_data';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:learning/models/todo.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 
 class AlarmNotificationService {
   AlarmNotificationService._();
+
+  static const String actionComplete = 'alarm_complete';
+  static const String actionSnooze = 'alarm_snooze';
+  static const String _permissionsPromptedKey = 'alarm_permissions_prompted';
 
   static final AlarmNotificationService instance = AlarmNotificationService._();
 
@@ -63,10 +68,15 @@ class AlarmNotificationService {
 
     final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
         AndroidFlutterLocalNotificationsPlugin>();
-    await androidPlugin?.requestNotificationsPermission();
-    await androidPlugin?.requestExactAlarmsPermission();
-    await androidPlugin?.requestFullScreenIntentPermission();
-    await androidPlugin?.requestNotificationPolicyAccess();
+    final prefs = await SharedPreferences.getInstance();
+    final permissionsPrompted = prefs.getBool(_permissionsPromptedKey) ?? false;
+    if (!permissionsPrompted) {
+      await androidPlugin?.requestNotificationsPermission();
+      await androidPlugin?.requestExactAlarmsPermission();
+      await androidPlugin?.requestFullScreenIntentPermission();
+      await androidPlugin?.requestNotificationPolicyAccess();
+      await prefs.setBool(_permissionsPromptedKey, true);
+    }
 
     final launchDetails = await _plugin.getNotificationAppLaunchDetails();
     if (launchDetails?.didNotificationLaunchApp ?? false) {
@@ -91,7 +101,22 @@ class AlarmNotificationService {
         channelBypassDnd: true,
         audioAttributesUsage: AudioAttributesUsage.alarm,
         vibrationPattern: Int64List.fromList([0, 1200, 200, 1200]),
+        autoCancel: false,
+        ongoing: true,
+        onlyAlertOnce: false,
         visibility: NotificationVisibility.public,
+        actions: <AndroidNotificationAction>[
+          AndroidNotificationAction(
+            actionComplete,
+            'Complete',
+            showsUserInterface: true,
+          ),
+          AndroidNotificationAction(
+            actionSnooze,
+            'Snooze 10m',
+            showsUserInterface: true,
+          ),
+        ],
       ),
       iOS: const DarwinNotificationDetails(
         presentAlert: true,

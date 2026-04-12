@@ -5,9 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications_platform_interface/flutter_local_notifications_platform_interface.dart';
 import 'package:learning/logics/logics.dart';
 import 'package:learning/models/todo.dart';
+import 'package:learning/screens/add_todo_sheet.dart';
 import 'package:learning/screens/alarm_ringing_screen.dart';
 import 'package:learning/screens/components/your_todo_title.dart';
 import 'package:learning/services/alarm_notification_service.dart';
+
+enum TaskFilter { all, incomplete, completed }
 
 class TodoScreen extends StatefulWidget {
   const TodoScreen({super.key});
@@ -17,12 +20,8 @@ class TodoScreen extends StatefulWidget {
 }
 
 class _TodoScreenState extends State<TodoScreen> {
-  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
-  final TextEditingController _titleController = TextEditingController();
-
   List<Todo> todos = <Todo>[];
-  TodoPriority _selectedPriority = TodoPriority.medium;
-  DateTime _selectedDueDateTime = DateTime.now().add(const Duration(hours: 1));
+  TaskFilter _filter = TaskFilter.all;
   Timer? _ticker;
   StreamSubscription<NotificationResponse>? _notificationSubscription;
 
@@ -45,7 +44,6 @@ class _TodoScreenState extends State<TodoScreen> {
   void dispose() {
     _ticker?.cancel();
     _notificationSubscription?.cancel();
-    _titleController.dispose();
     super.dispose();
   }
 
@@ -58,6 +56,7 @@ class _TodoScreenState extends State<TodoScreen> {
       todos = loadedTodos;
     });
     await AlarmNotificationService.instance.rescheduleAll(todos);
+
     final launchResponse = AlarmNotificationService.instance.consumeLaunchResponse();
     if (launchResponse != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -70,36 +69,13 @@ class _TodoScreenState extends State<TodoScreen> {
     await saveToCache(todos);
   }
 
-  String _formatTwoDigits(int value) {
-    return value.toString().padLeft(2, '0');
-  }
+  String _formatTwoDigits(int value) => value.toString().padLeft(2, '0');
 
   String _formatDateTime(DateTime value) {
     final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
     final minute = _formatTwoDigits(value.minute);
     final amPm = value.hour >= 12 ? 'PM' : 'AM';
     return '${value.day}/${value.month}/${value.year} $hour:$minute $amPm';
-  }
-
-  String _formatDate(DateTime value) {
-    return '${value.day}/${value.month}/${value.year}';
-  }
-
-  String _formatTime(TimeOfDay value) {
-    final hour = value.hourOfPeriod == 0 ? 12 : value.hourOfPeriod;
-    final minute = _formatTwoDigits(value.minute);
-    return '$hour:$minute ${value.period == DayPeriod.am ? 'AM' : 'PM'}';
-  }
-
-  Color _priorityColor(TodoPriority priority) {
-    switch (priority) {
-      case TodoPriority.low:
-        return const Color(0xFF2E7D32);
-      case TodoPriority.medium:
-        return const Color(0xFFF9A825);
-      case TodoPriority.high:
-        return const Color(0xFFC62828);
-    }
   }
 
   String _priorityLabel(TodoPriority priority) {
@@ -113,8 +89,29 @@ class _TodoScreenState extends State<TodoScreen> {
     }
   }
 
-  List<Todo> get _sortedTodos {
-    final sorted = [...todos];
+  Color _priorityColor(TodoPriority priority) {
+    switch (priority) {
+      case TodoPriority.low:
+        return const Color(0xFF2E7D32);
+      case TodoPriority.medium:
+        return const Color(0xFFF9A825);
+      case TodoPriority.high:
+        return const Color(0xFFC62828);
+    }
+  }
+
+  bool _isDue(Todo todo) {
+    return !todo.isCompleted && !todo.dueDateTime.isAfter(DateTime.now());
+  }
+
+  List<Todo> get _visibleTodos {
+    final filtered = switch (_filter) {
+      TaskFilter.all => todos,
+      TaskFilter.incomplete => todos.where((todo) => !todo.isCompleted).toList(),
+      TaskFilter.completed => todos.where((todo) => todo.isCompleted).toList(),
+    };
+
+    final sorted = [...filtered];
     sorted.sort((a, b) {
       if (a.isCompleted != b.isCompleted) {
         return a.isCompleted ? 1 : -1;
@@ -124,10 +121,12 @@ class _TodoScreenState extends State<TodoScreen> {
     return sorted;
   }
 
+  int get _pendingCount => todos.where((todo) => !todo.isCompleted).length;
+  int get _completedCount => todos.where((todo) => todo.isCompleted).length;
+
   Todo? get _nextAlarm {
     final pending = todos.where((todo) => !todo.isCompleted).toList()
       ..sort((a, b) => a.dueDateTime.compareTo(b.dueDateTime));
-
     if (pending.isEmpty) {
       return null;
     }
@@ -137,81 +136,25 @@ class _TodoScreenState extends State<TodoScreen> {
     return dueNow.isNotEmpty ? dueNow.first : pending.first;
   }
 
-  bool _isDue(Todo todo) {
-    return !todo.isCompleted && !todo.dueDateTime.isAfter(DateTime.now());
-  }
-
-  Future<void> _pickDueDate() async {
-    final date = await showDatePicker(
+  Future<void> _openAddTodoSheet() async {
+    final newTodo = await showModalBottomSheet<Todo>(
       context: context,
-      initialDate: _selectedDueDateTime,
-      firstDate: DateTime.now().subtract(const Duration(days: 1)),
-      lastDate: DateTime.now().add(const Duration(days: 365)),
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const AddTodoSheet(),
     );
-    if (date == null) {
+
+    if (newTodo == null) {
       return;
     }
 
     setState(() {
-      _selectedDueDateTime = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        _selectedDueDateTime.hour,
-        _selectedDueDateTime.minute,
-      );
-    });
-  }
-
-  Future<void> _pickDueTime() async {
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_selectedDueDateTime),
-    );
-    if (time == null) {
-      return;
-    }
-
-    setState(() {
-      _selectedDueDateTime = DateTime(
-        _selectedDueDateTime.year,
-        _selectedDueDateTime.month,
-        _selectedDueDateTime.day,
-        time.hour,
-        time.minute,
-      );
-    });
-  }
-
-  Future<void> _addTodo() async {
-    final isValid = _formKey.currentState?.validate() ?? false;
-    if (!isValid) {
-      return;
-    }
-
-    if (_selectedDueDateTime.isBefore(DateTime.now())) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Pick a due date and time in the future.')),
-      );
-      return;
-    }
-
-    setState(() {
-      todos = [
-        ...todos,
-        Todo(
-          title: _titleController.text.trim(),
-          dueDateTime: _selectedDueDateTime,
-          priority: _selectedPriority,
-        ),
-      ];
-      _titleController.clear();
-      _selectedPriority = TodoPriority.medium;
-      _selectedDueDateTime = DateTime.now().add(const Duration(hours: 1));
+      todos = [...todos, newTodo];
     });
 
     await _saveTasks();
-    await AlarmNotificationService.instance.scheduleTodo(todos.last);
+    await AlarmNotificationService.instance.scheduleTodo(newTodo);
   }
 
   Future<void> _markCompleted(Todo todo) async {
@@ -223,10 +166,23 @@ class _TodoScreenState extends State<TodoScreen> {
     await AlarmNotificationService.instance.cancelTodo(todo);
   }
 
+  Future<void> _markIncomplete(Todo todo) async {
+    setState(() {
+      todo.isCompleted = false;
+      todo.alarmTriggered = false;
+      if (todo.dueDateTime.isBefore(DateTime.now().add(const Duration(seconds: 1)))) {
+        todo.dueDateTime = DateTime.now().add(const Duration(minutes: 5));
+      }
+    });
+    await _saveTasks();
+    await AlarmNotificationService.instance.scheduleTodo(todo);
+  }
+
   Future<void> _snoozeTodo(Todo todo) async {
     setState(() {
       todo.dueDateTime = DateTime.now().add(const Duration(minutes: 10));
       todo.alarmTriggered = false;
+      todo.isCompleted = false;
     });
     await _saveTasks();
     await AlarmNotificationService.instance.scheduleTodo(todo);
@@ -286,201 +242,49 @@ class _TodoScreenState extends State<TodoScreen> {
     if (todo == null) {
       return;
     }
-    await _showAlarmScreen(todo);
+
+    switch (response.actionId) {
+      case AlarmNotificationService.actionComplete:
+        await _markCompleted(todo);
+        return;
+      case AlarmNotificationService.actionSnooze:
+        await _snoozeTodo(todo);
+        return;
+      default:
+        await _showAlarmScreen(todo);
+        return;
+    }
   }
 
-  Widget _buildAlarmHeader() {
-    final nextAlarm = _nextAlarm;
-    final now = DateTime.now();
-    final isRinging = nextAlarm != null && !nextAlarm.isCompleted && !nextAlarm.dueDateTime.isAfter(now);
-
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      margin: const EdgeInsets.fromLTRB(18, 6, 18, 18),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        gradient: LinearGradient(
-          colors: isRinging
-              ? [const Color(0xFFFF7043), const Color(0xFFC62828)]
-              : [const Color(0xFF212121), const Color(0xFF424242)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+  Widget _buildOverviewCard(String title, String value, IconData icon, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.82),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: Colors.white70),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.18),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            height: 54,
-            width: 54,
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.16),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.alarm, color: Colors.white, size: 30),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isRinging ? 'Alarm ringing' : 'Next alarm',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    letterSpacing: 0.4,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  nextAlarm == null
-                      ? 'No active alarms'
-                      : nextAlarm.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  nextAlarm == null
-                      ? 'Add a task with a due date and time'
-                      : '${nextAlarm.priorityLabel} priority - Due ${_formatDateTime(nextAlarm.dueDateTime)}',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.9),
-                    fontSize: 13,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildForm() {
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 18),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(28),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.08),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Form(
-        key: _formKey,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            TextFormField(
-              controller: _titleController,
-              textInputAction: TextInputAction.done,
-              decoration: const InputDecoration(
-                labelText: 'Task name',
-                hintText: 'Enter a task',
-                prefixIcon: Icon(Icons.task_alt),
-                border: OutlineInputBorder(),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
               ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) {
-                  return 'Please enter a task';
-                }
-                if (value.trim().length < 3) {
-                  return 'Task must be at least 3 characters';
-                }
-                return null;
-              },
+              child: Icon(icon, color: color),
             ),
-            const SizedBox(height: 14),
-            DropdownButtonFormField<TodoPriority>(
-              key: ValueKey(_selectedPriority),
-              initialValue: _selectedPriority,
-              decoration: const InputDecoration(
-                labelText: 'Priority',
-                prefixIcon: Icon(Icons.flag),
-                border: OutlineInputBorder(),
-              ),
-              items: TodoPriority.values
-                  .map(
-                    (priority) => DropdownMenuItem<TodoPriority>(
-                      value: priority,
-                      child: Text(_priorityLabel(priority)),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                if (value == null) {
-                  return;
-                }
-                setState(() {
-                  _selectedPriority = value;
-                });
-              },
+            const SizedBox(height: 12),
+            Text(
+              value,
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900),
             ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _pickDueDate,
-                    icon: const Icon(Icons.calendar_month),
-                    label: Text(_formatDate(_selectedDueDateTime)),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(52),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _pickDueTime,
-                    icon: const Icon(Icons.schedule),
-                    label: Text(_formatTime(TimeOfDay.fromDateTime(_selectedDueDateTime))),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(52),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _addTodo,
-                icon: const Icon(Icons.add_alarm),
-                label: const Text('Add Alarm Task'),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
-              ),
+            const SizedBox(height: 4),
+            Text(
+              title,
+              style: TextStyle(color: Colors.grey.shade700, fontWeight: FontWeight.w600),
             ),
           ],
         ),
@@ -488,37 +292,116 @@ class _TodoScreenState extends State<TodoScreen> {
     );
   }
 
-  Widget _buildTodoCard(Todo todo) {
-    final due = _isDue(todo);
-    final completed = todo.isCompleted;
+  Widget _buildHeader() {
+    final nextAlarm = _nextAlarm;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF111111), Color(0xFF3A1010)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(28),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _buildOverviewCard('Pending', '$_pendingCount', Icons.alarm, const Color(0xFFC62828)),
+              const SizedBox(width: 12),
+              _buildOverviewCard('Completed', '$_completedCount', Icons.check_circle, const Color(0xFF2E7D32)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            nextAlarm == null ? 'No active alarm' : 'Next alarm',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 13),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            nextAlarm == null ? 'Tap + to create a task' : nextAlarm.title,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 22,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            nextAlarm == null
+                ? 'Simple, fast, and built like an alarm.'
+                : '${_priorityLabel(nextAlarm.priority)} priority - ${_formatDateTime(nextAlarm.dueDateTime)}',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.85)),
+          ),
+        ],
+      ),
+    );
+  }
 
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOutCubic,
-      margin: const EdgeInsets.fromLTRB(18, 12, 18, 0),
+  Widget _buildFilterPills() {
+    final filters = <TaskFilter, String>{
+      TaskFilter.all: 'All',
+      TaskFilter.incomplete: 'Incomplete',
+      TaskFilter.completed: 'Completed',
+    };
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 4, 18, 6),
+      child: Row(
+        children: filters.entries.map((entry) {
+          final selected = _filter == entry.key;
+          return Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: ChoiceChip(
+                label: Text(entry.value),
+                selected: selected,
+                onSelected: (_) {
+                  setState(() {
+                    _filter = entry.key;
+                  });
+                },
+                labelStyle: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.white : Colors.black87,
+                ),
+                selectedColor: const Color(0xFF111111),
+                backgroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _buildTodoCard(Todo todo) {
+    final completed = todo.isCompleted;
+    final due = _isDue(todo);
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(18, 10, 18, 0),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: completed
-            ? const Color(0xFFE8F5E9)
+            ? const Color(0xFFE9F7EC)
             : due
-                ? const Color(0xFFFFEBEE)
+                ? const Color(0xFFFFECEC)
                 : Colors.white,
-        borderRadius: BorderRadius.circular(26),
+        borderRadius: BorderRadius.circular(24),
         border: Border.all(
           color: completed
               ? const Color(0xFF66BB6A)
               : due
                   ? const Color(0xFFE53935)
-                  : const Color(0xFFE0E0E0),
-          width: 1.2,
+                  : const Color(0xFFE7E7E7),
         ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.08),
-            blurRadius: 16,
-            offset: const Offset(0, 8),
-          ),
-        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -526,13 +409,13 @@ class _TodoScreenState extends State<TodoScreen> {
           Row(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                 decoration: BoxDecoration(
                   color: _priorityColor(todo.priority).withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  todo.priorityLabel,
+                  _priorityLabel(todo.priority),
                   style: TextStyle(
                     color: _priorityColor(todo.priority),
                     fontWeight: FontWeight.w700,
@@ -549,15 +432,15 @@ class _TodoScreenState extends State<TodoScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Text(
             todo.title,
             style: TextStyle(
-              fontSize: 24,
-              height: 1.1,
+              fontSize: 22,
+              height: 1.05,
               fontWeight: FontWeight.w900,
-              decoration: completed ? TextDecoration.lineThrough : TextDecoration.none,
               color: completed ? Colors.grey.shade600 : Colors.black87,
+              decoration: completed ? TextDecoration.lineThrough : TextDecoration.none,
             ),
           ),
           const SizedBox(height: 8),
@@ -565,10 +448,9 @@ class _TodoScreenState extends State<TodoScreen> {
             completed
                 ? 'Completed'
                 : due
-                    ? 'Alarm is ringing now'
-                    : 'Will ring on ${_formatDateTime(todo.dueDateTime)}',
+                    ? 'Alarm is ringing'
+                    : 'Scheduled for ${_formatDateTime(todo.dueDateTime)}',
             style: TextStyle(
-              fontSize: 14,
               color: completed
                   ? Colors.grey.shade600
                   : due
@@ -577,52 +459,37 @@ class _TodoScreenState extends State<TodoScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          Row(
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
             children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: completed ? null : () => _markCompleted(todo),
+              if (!completed)
+                FilledButton.icon(
+                  onPressed: () => _markCompleted(todo),
                   icon: const Icon(Icons.check_circle),
                   label: const Text('Complete'),
                   style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
                     backgroundColor: const Color(0xFF2E7D32),
-                    disabledBackgroundColor: Colors.grey.shade400,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: completed ? null : () => _snoozeTodo(todo),
+              if (!completed)
+                OutlinedButton.icon(
+                  onPressed: () => _snoozeTodo(todo),
                   icon: const Icon(Icons.snooze),
                   label: const Text('Snooze 10m'),
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    foregroundColor: const Color(0xFFC62828),
-                    side: const BorderSide(color: Color(0xFFC62828)),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                  ),
                 ),
+              if (completed)
+                OutlinedButton.icon(
+                  onPressed: () => _markIncomplete(todo),
+                  icon: const Icon(Icons.undo),
+                  label: const Text('Reopen'),
+                ),
+              TextButton.icon(
+                onPressed: () => _deleteTodo(todo),
+                icon: const Icon(Icons.delete_outline),
+                label: const Text('Delete'),
               ),
             ],
-          ),
-          const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () => _deleteTodo(todo),
-              icon: const Icon(Icons.delete_outline),
-              label: const Text('Delete'),
-              style: TextButton.styleFrom(
-                foregroundColor: Colors.grey.shade700,
-              ),
-            ),
           ),
         ],
       ),
@@ -630,114 +497,101 @@ class _TodoScreenState extends State<TodoScreen> {
   }
 
   Widget _buildEmptyState() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 28),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.notifications_active_outlined, size: 72, color: Colors.white70),
-          const SizedBox(height: 12),
-          const Text(
-            'No alarm tasks yet',
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
+    final message = switch (_filter) {
+      TaskFilter.all => 'No tasks yet. Tap + to add your first alarm task.',
+      TaskFilter.incomplete => 'No incomplete tasks right now.',
+      TaskFilter.completed => 'No completed tasks yet.',
+    };
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              _filter == TaskFilter.completed
+                  ? Icons.check_circle_outline
+                  : Icons.notifications_active_outlined,
+              size: 72,
+              color: Colors.black26,
             ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Add a task, choose a priority, and set the due date and time.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 14,
-              color: Colors.white.withValues(alpha: 0.85),
+            const SizedBox(height: 14),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
+  List<Widget> _buildBodySlivers() {
+    return [
+      const SliverToBoxAdapter(child: AppTitle()),
+      SliverToBoxAdapter(child: _buildHeader()),
+      SliverToBoxAdapter(child: _buildFilterPills()),
+      if (_visibleTodos.isEmpty)
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _buildEmptyState(),
+        )
+      else
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (context, index) => _buildTodoCard(_visibleTodos[index]),
+            childCount: _visibleTodos.length,
+          ),
+        ),
+      const SliverToBoxAdapter(child: SizedBox(height: 96)),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final remainingCount = todos.where((todo) => !todo.isCompleted).length;
-    final sortedTodos = _sortedTodos;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-
     return Scaffold(
-      resizeToAvoidBottomInset: true,
+      backgroundColor: const Color(0xFFF7F2EB),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _openAddTodoSheet,
+        icon: const Icon(Icons.add),
+        label: const Text('Add task'),
+      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: _filter.index,
+        onTap: (index) {
+          setState(() {
+            _filter = TaskFilter.values[index];
+          });
+        },
+        type: BottomNavigationBarType.fixed,
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.list_alt), label: 'All'),
+          BottomNavigationBarItem(icon: Icon(Icons.alarm_on), label: 'Pending'),
+          BottomNavigationBarItem(icon: Icon(Icons.check_circle), label: 'Done'),
+        ],
+      ),
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
-            colors: [Color(0xFFF8F3EE), Color(0xFFFDEBD3), Color(0xFFFFF8F1)],
+            colors: [Color(0xFFF7F2EB), Color(0xFFFDF8F2)],
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
           ),
         ),
         child: SafeArea(
-          child: AnimatedPadding(
-            duration: const Duration(milliseconds: 200),
-            padding: EdgeInsets.only(bottom: bottomInset),
+          child: RefreshIndicator(
+            onRefresh: _loadTasks,
             child: CustomScrollView(
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              physics: const BouncingScrollPhysics(),
-              slivers: [
-                const SliverToBoxAdapter(child: AppTitle()),
-                SliverToBoxAdapter(child: _buildAlarmHeader()),
-                SliverToBoxAdapter(child: _buildForm()),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
-                    child: Row(
-                      children: [
-                        Text(
-                          'Your alarms',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.grey.shade900,
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '$remainingCount remaining',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: Colors.grey.shade700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (todos.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: _buildEmptyState(),
-                  )
-                else
-                  SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        return _buildTodoCard(sortedTodos[index]);
-                      },
-                      childCount: sortedTodos.length,
-                    ),
-                  ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 14, bottom: 12),
-                    child: Text(
-                      todos.isEmpty
-                          ? 'Start by creating your first alarm task'
-                          : 'Tap complete when the task is done',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.grey.shade700),
-                    ),
-                  ),
-                ),
-              ],
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: BouncingScrollPhysics(),
+              ),
+              slivers: _buildBodySlivers(),
             ),
           ),
         ),
